@@ -1,0 +1,124 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Tenant {
+  id              String         @id @default(uuid())
+  name            String
+  isEval          Boolean        @default(false)
+  tmsApiKeyHash   String         @unique
+  encryptedTmsKey String?
+  shipments       Shipment[]
+  conversations   Conversation[]
+  brandConfigs    BrandConfig[]
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+}
+
+model BrandConfig {
+  id               String   @id @default(uuid())
+  tenantId         String
+  tenant           Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  brandName        String
+  allowPrepaid     Boolean  @default(true)
+  allowReattempt   Boolean  @default(true)
+  maxReattemptDays Int      @default(3)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@unique([tenantId, brandName])
+}
+
+model Shipment {
+  id                String          @id @default(uuid())
+  tenantId          String
+  tenant            Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  awb               String
+  ndrId             String?
+  brand             String?
+  reasonCode        String
+  courierRemark     String?
+  attemptNo         Int             @default(1)
+  paymentMode       String          @default("COD")
+  codAmount         Int             @default(0)
+  customerName      String
+  customerPhone     String
+  preferredLanguage String?
+  addressLine1      String
+  landmark          String?
+  city              String
+  pincode           String
+  status            String          @default("open")
+  resolvedAction    String?
+  outcomeDetails    Json?
+  optedOut          Boolean         @default(false)
+  optedOutAt        DateTime?
+  attemptedAt       DateTime?
+  resolvedAt        DateTime?
+  conversations     Conversation[]
+  tmsWriteLogs      TmsWriteLog[]
+  timelineEvents    TimelineEvent[]
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  @@unique([tenantId, awb])
+}
+
+model Conversation {
+  id             String    @id @default(uuid())
+  tenantId       String
+  tenant         Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  shipmentId     String
+  shipment       Shipment  @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  language       String    @default("en")
+  status         String    @default("active")
+  humanTakeover  Boolean   @default(false)
+  takenOverAt    DateTime?
+  reminderCount  Int       @default(0)
+  lastReminderAt DateTime?
+  pendingAction  Json?
+  aiCostInr      Float     @default(0)
+  messages       Message[]
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+}
+
+model Message {
+  id             String       @id @default(uuid())
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender         String
+  text           String
+  maskedText     String?
+  createdAt      DateTime     @default(now())
+}
+
+model TmsWriteLog {
+  id             String   @id @default(uuid())
+  tenantId       String
+  shipmentId     String
+  shipment       Shipment @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  idempotencyKey String   @unique
+  action         String
+  payload        Json
+  status         String   @default("pending")
+  tmsResponse    Json?
+  attempts       Int      @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+model TimelineEvent {
+  id          String   @id @default(uuid())
+  shipmentId  String
+  shipment    Shipment @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  eventType   String
+  description String
+  metadata    Json?
+  createdAt   DateTime @default(now())
+}

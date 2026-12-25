@@ -1,0 +1,10 @@
+node_modules/
+.env
+.env.*
+!.env.example
+pilot-pack/
+dist/
+.DS_Store
+coverage/
+data/
+*.log
