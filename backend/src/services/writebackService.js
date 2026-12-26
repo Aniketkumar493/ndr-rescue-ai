@@ -132,15 +132,28 @@ export async function verifyAndExecuteWriteback({
     },
   });
 
-  const writeResult = await executeIdempotentWrite({
-    tenantId,
-    shipmentId: shipment.id,
-    awb: shipment.awb,
-    action: tmsAction,
-    payload,
-    apiKey,
-    idempotencyKey,
-  });
+  let writeResult;
+  try {
+    writeResult = await executeIdempotentWrite({
+      tenantId,
+      shipmentId: shipment.id,
+      awb: shipment.awb,
+      action: tmsAction,
+      payload,
+      apiKey,
+      idempotencyKey,
+    });
+  } catch (error) {
+    await prisma.timelineEvent.create({
+      data: {
+        shipmentId: shipment.id,
+        eventType: "tms_write_failed",
+        description: `TMS write failed for ${tmsAction}: ${error.message}`,
+        metadata: { action: tmsAction },
+      },
+    });
+    return { ok: false, reason: "TMS write failed" };
+  }
 
   if (writeResult.writeLog?.status !== "verified") {
     await prisma.timelineEvent.create({
