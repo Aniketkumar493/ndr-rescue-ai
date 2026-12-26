@@ -3,6 +3,7 @@ import { maskPII } from "../utils/piiMasker.js";
 import {
   getOpeningMessage,
   getReminderMessage,
+  isStopCommand,
 } from "../utils/deliveryRules.js";
 import { runNdrAgent } from "../agents/ndrAgent.js";
 import {
@@ -113,6 +114,55 @@ export async function handleCustomerMessage({
     },
   });
 
+  // Legal/safety invariant: STOP works immediately even during human takeover
+  if (isStopCommand(customerText)) {
+    const agentResult = await runNdrAgent({
+      shipment,
+      conversation,
+      history: conversation.messages,
+      customerText,
+      aiClient,
+    });
+
+    const writeOutcome = await verifyAndExecuteWriteback({
+      tenantId: conversation.tenantId,
+      shipment,
+      conversation,
+      actionType: "opt_out",
+      extracted: {},
+      apiKey,
+    });
+
+    // Always enforce local opt-out even if external TMS write failed
+    await prisma.shipment.update({
+      where: { id: shipment.id },
+      data: { optedOut: true, optedOutAt: new Date(), status: "opted_out" },
+    });
+    await prisma.conversation.update({
+      where: { id: conversation.id },
+      data: { status: "opted_out", pendingAction: null },
+    });
+    await prisma.message.create({
+      data: {
+        conversationId: conversation.id,
+        sender: "agent",
+        text: agentResult.reply,
+        maskedText: maskPII(agentResult.reply),
+      },
+    });
+    if (!writeOutcome.ok) {
+      await prisma.timelineEvent.create({
+        data: {
+          shipmentId: shipment.id,
+          eventType: "opt_out_local_enforced",
+          description: "Customer opted out locally; TMS opt-out queued for retry",
+        },
+      });
+    }
+
+    return { messages: [{ text: agentResult.reply }] };
+  }
+
   // If a human ops agent has taken over, do not auto-reply with AI
   if (conversation.humanTakeover) {
     return { messages: [], humanTakeover: true };
@@ -176,7 +226,15 @@ export async function handleCustomerMessage({
     });
 
     if (!writeOutcome.ok) {
-      if (writeOutcome.reason === "unserviceable_pincode") {
+      if (agentResult.intent === "opt_out") {
+        // Legal/safety invariant: ALWAYS opt out locally even if TMS is temporarily 500
+        await prisma.shipment.update({
+          where: { id: shipment.id },
+          data: { optedOut: true, optedOutAt: new Date(), status: "opted_out" },
+        });
+        nextStatus = "opted_out";
+        finalReply = agentResult.reply;
+      } else if (writeOutcome.reason === "unserviceable_pincode") {
         finalReply = `Sorry, pincode ${writeOutcome.pincode} is not serviceable. Please share a valid serviceable pincode.`;
       } else {
         finalReply =

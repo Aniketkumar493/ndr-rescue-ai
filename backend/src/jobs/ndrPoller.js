@@ -1,6 +1,6 @@
 import cron from "node-cron";
 import prisma from "../utils/db.js";
-import { tmsRequest } from "../services/tmsClient.js";
+import { tmsRequest, executeIdempotentWrite } from "../services/tmsClient.js";
 import { getOrCreateDefaultTenant, upsertNdrShipmentsBatch } from "../services/ndrSyncService.js";
 import { sendSingleReminder } from "../services/conversationService.js";
 
@@ -98,6 +98,39 @@ export async function runReminderSweep() {
 }
 
 /**
+ * Safely retry failed TMS opt-out writes using their original idempotencyKey.
+ */
+export async function retryFailedOptOuts() {
+  const apiKey = process.env.TMS_API_KEY;
+  if (!apiKey || !process.env.DATABASE_URL) return { skipped: true };
+
+  const failedOptOuts = await prisma.tmsWriteLog.findMany({
+    where: { action: "opt-out", status: "failed" },
+    include: { shipment: { select: { awb: true } } },
+    take: 10,
+  });
+
+  let retried = 0;
+  for (const log of failedOptOuts) {
+    try {
+      await executeIdempotentWrite({
+        tenantId: log.tenantId,
+        shipmentId: log.shipmentId,
+        awb: log.shipment.awb,
+        action: "opt-out",
+        payload: log.payload || {},
+        apiKey,
+        idempotencyKey: log.idempotencyKey,
+      });
+      retried++;
+    } catch {
+      // Keep status failed for next cycle
+    }
+  }
+  return { skipped: false, retried };
+}
+
+/**
  * Start a background cron job to poll TMS every 2 minutes and run reminder sweeps.
  * Webhooks can drop events, so polling ensures nothing is missed.
  */
@@ -114,6 +147,7 @@ export function startNdrPoller() {
         console.log(`NDR poller synced ${result.synced} open NDRs`);
       }
       await runReminderSweep();
+      await retryFailedOptOuts();
     } catch (error) {
       console.error("NDR poller error:", error.message);
     }
