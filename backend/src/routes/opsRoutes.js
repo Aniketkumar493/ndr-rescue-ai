@@ -80,15 +80,29 @@ router.get("/shipments", async (req, res) => {
 
 /**
  * POST /api/ops/shipments/sync
- * Trigger an on-demand TMS poll for open NDRs.
+ * Syncs page 1 immediately for instant UI feedback, then continues full sync asynchronously.
  */
 router.post("/shipments/sync", async (req, res) => {
   try {
-    const result = await syncOpenNdrsOnce();
-    return res.json(result);
+    const quick = await syncOpenNdrsOnce({ maxPages: 1 });
+    if (!quick.skipped) {
+      // Continue syncing remaining pages in the background without blocking HTTP
+      syncOpenNdrsOnce().catch((err) =>
+        console.error("Background NDR sync error:", err.message)
+      );
+    }
+    return res.json({
+      ...quick,
+      backgroundSyncStarted: !quick.skipped,
+    });
   } catch (error) {
-    console.error("Manual NDR sync error:", error.message);
-    return res.status(500).json({ error: "Failed to sync NDRs from TMS" });
+    const status = error.response?.status;
+    console.error("Manual NDR sync error:", status || error.message);
+    return res.status(500).json({
+      error: status
+        ? `TMS sync failed with HTTP ${status}`
+        : "Failed to sync NDRs from TMS",
+    });
   }
 });
 

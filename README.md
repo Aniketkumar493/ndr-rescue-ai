@@ -2,6 +2,11 @@
 
 An AI-first delivery recovery platform built for **AccioJob India AI Open Round 2 (Forward Deployed Engineer track)**. It ingests Non-Delivery Reports (NDRs) from the Dellivery TMS, chats with customers in **English, Hindi, Hinglish, and Tamil** via a WhatsApp-style interface, collects and confirms structured resolutions, executes verified idempotent write-backs to the TMS, and surfaces live metrics and human takeover in an Ops Console.
 
+## Live Deployment URLs
+- **Frontend (Vercel):** https://ndr-rescue-ai-9vvt-eight.vercel.app
+- **Backend (Render):** https://ndr-rescue-ai-backend.onrender.com
+- **Health Check:** https://ndr-rescue-ai-backend.onrender.com/api/health
+
 ---
 
 ## Tech Stack

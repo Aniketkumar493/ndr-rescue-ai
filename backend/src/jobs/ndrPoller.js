@@ -4,51 +4,70 @@ import { tmsRequest } from "../services/tmsClient.js";
 import { getOrCreateDefaultTenant, upsertNdrShipmentsBatch } from "../services/ndrSyncService.js";
 import { sendSingleReminder } from "../services/conversationService.js";
 
+let isSyncRunning = false;
+
 /**
  * Poll TMS for open NDRs page-by-page and batch-sync into PostgreSQL.
+ * Supports maxPages (e.g., 1 for fast UI response) and prevents overlapping runs.
  */
-export async function syncOpenNdrsOnce({ onProgress } = {}) {
+export async function syncOpenNdrsOnce({ onProgress, maxPages = Infinity } = {}) {
   const apiKey = process.env.TMS_API_KEY;
   if (!apiKey || !process.env.DATABASE_URL) {
     return { skipped: true, reason: "Missing TMS_API_KEY or DATABASE_URL" };
   }
 
+  if (isSyncRunning && maxPages === Infinity) {
+    return { skipped: true, reason: "Full sync already in progress" };
+  }
+
+  if (maxPages === Infinity) {
+    isSyncRunning = true;
+  }
+
   const tenant = await getOrCreateDefaultTenant();
   let page = 1;
+  let pagesFetched = 0;
   let synced = 0;
   let created = 0;
 
-  while (true) {
-    const res = await tmsRequest({
-      method: "GET",
-      path: "/v1/ndr",
-      params: { status: "open", page, per_page: 50 },
-      apiKey,
-    });
+  try {
+    while (true) {
+      const res = await tmsRequest({
+        method: "GET",
+        path: "/v1/ndr",
+        params: { status: "open", page, per_page: 50 },
+        apiKey,
+      });
 
-    const items = Array.isArray(res?.items)
-      ? res.items
-      : Array.isArray(res?.data)
-      ? res.data
-      : Array.isArray(res)
-      ? res
-      : [];
+      const items = Array.isArray(res?.items)
+        ? res.items
+        : Array.isArray(res?.data)
+        ? res.data
+        : Array.isArray(res)
+        ? res
+        : [];
 
-    const batch = await upsertNdrShipmentsBatch(tenant.id, items);
-    synced += items.length;
-    created += batch.created;
+      const batch = await upsertNdrShipmentsBatch(tenant.id, items);
+      synced += items.length;
+      created += batch.created;
+      pagesFetched++;
 
-    if (onProgress) {
-      onProgress({ page, total: res?.total || null, synced, created });
+      if (onProgress) {
+        onProgress({ page, total: res?.total || null, synced, created });
+      }
+
+      if (!res?.next_page || pagesFetched >= maxPages) {
+        break;
+      }
+      page = res.next_page;
     }
 
-    if (!res?.next_page) {
-      break;
+    return { skipped: false, synced, created };
+  } finally {
+    if (maxPages === Infinity) {
+      isSyncRunning = false;
     }
-    page = res.next_page;
   }
-
-  return { skipped: false, synced, created };
 }
 
 /**

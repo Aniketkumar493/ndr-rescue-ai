@@ -5,7 +5,7 @@ import prisma from "../utils/db.js";
 import { hashApiKey } from "../utils/crypto.js";
 
 const DEFAULT_BASE_URL =
-  process.env.TMS_BASE_URL || "https://d1koyi9gmfyw6w.cloudfront.net";
+  process.env.TMS_BASE_URL || "https://d2fx6o52qv8n2b.cloudfront.net";
 
 // One Bottleneck rate limiter per TMS API key (30 requests per minute)
 const limiters = new Map();
